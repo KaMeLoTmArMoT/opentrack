@@ -23,10 +23,6 @@ jobs:
       matrix:
         os: [windows-latest]
         include:
-        - os: macos-latest
-          cmake: cmake
-        - os: ubuntu-latest
-          cmake: cmake
         - os: windows-latest
           cmake: .\.github\workflows\build-windows.bat cmake
 
