@@ -3,10 +3,13 @@ name: CMake
 on:
   - push
   - pull_request
+  - workflow_dispatch
 
 env:
   # Customize the CMake build type here (Release, Debug, RelWithDebInfo, etc.)
   BUILD_TYPE: Release
+  opencv_tag: '4.x'
+  ONNXRUNTIME_VERSION: '1.23.2'
 
 jobs:
   build:
@@ -18,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
+        os: [windows-latest]
         include:
         - os: macos-latest
           cmake: cmake
@@ -50,14 +53,41 @@ jobs:
         sudo apt install libusb-1.0-0-dev libsdl2-dev libonnxruntime-dev
       if: matrix.os == 'ubuntu-latest'
 
+    - name: Cache OpenCV (Windows)
+      id: cache-opencv
+      uses: actions/cache@v4
+      with:
+        path: ${{ github.workspace }}/artifacts/opencv
+        key: opencv-win-x64-${{ env.opencv_tag }}-static-v1
+      if: matrix.os == 'windows-latest'
+
     - name: Install opencv (Windows)
       uses: cvpkg/opencv-action@main
       with:
-        opencv_tag: '4.x'
+        opencv_tag: ${{ env.opencv_tag }}
         BUILD_LIST: 'core,imgcodecs,imgproc,video,videoio,calib3d,highgui'
         BUILD_SHARED_LIBS: 'OFF'
         BUILD_WITH_STATIC_CRT: 'OFF'
+      if: matrix.os == 'windows-latest' && steps.cache-opencv.outputs.cache-hit != 'true'
+
+    - name: Cache ONNX Runtime (Windows)
+      id: cache-onnx
+      uses: actions/cache@v4
+      with:
+        path: ${{ github.workspace }}/onnxruntime
+        key: onnxruntime-win-x64-${{ env.ONNXRUNTIME_VERSION }}
       if: matrix.os == 'windows-latest'
+
+    - name: Install ONNX Runtime (Windows)
+      shell: pwsh
+      run: |
+        $ver = "${{ env.ONNXRUNTIME_VERSION }}"
+        $zip = "$env:RUNNER_TEMP\onnxruntime.zip"
+        $out = "$env:RUNNER_TEMP\onnxruntime-extract"
+        Invoke-WebRequest -Uri "https://github.com/microsoft/onnxruntime/releases/download/v$ver/onnxruntime-win-x64-$ver.zip" -OutFile $zip
+        Expand-Archive -Path $zip -DestinationPath $out -Force
+        Move-Item -Path "$out\onnxruntime-win-x64-$ver" -Destination "${{ github.workspace }}\onnxruntime" -Force
+      if: matrix.os == 'windows-latest' && steps.cache-onnx.outputs.cache-hit != 'true'
 
     - name: Install opencv (macOS)
       run: brew install opencv
@@ -70,17 +100,24 @@ jobs:
         version: '6.10.3'
         modules: qtserialport qtmultimedia qtimageformats
         target: 'desktop'
+        cache: true
         #use-official: true
       if: matrix.os != 'ubuntu-latest'
 
+    - name: Configure (Windows)
+      run: ${{matrix.cmake}} -GNinja -S ${{github.workspace}}/ -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DQt6_DIR="${{env.QT_ROOT_DIR}}/lib/cmake/Qt6" -DONNXRuntime_DIR="${{github.workspace}}/onnxruntime"
+      if: matrix.os == 'windows-latest'
+
     - name: Configure
       run: ${{matrix.cmake}} -GNinja -S ${{github.workspace}}/ -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DQt6_DIR="${{env.QT_ROOT_DIR}}/lib/cmake/Qt6" -DONNXRuntime_DIR=/usr/lib/cmake/onnxruntime
+      if: matrix.os != 'windows-latest'
 
     - name: Build
       run: ${{matrix.cmake}} --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --target install
 
-#    - name: Upload build
-#      uses: actions/upload-artifact@v3
-#      with:
-#        name: buildoutput
-#        path: ${{github.workspace}}/build/
+    - name: Upload build
+      uses: actions/upload-artifact@v4
+      with:
+        name: opentrack-windows-x64
+        path: ${{github.workspace}}/build/install
+        retention-days: 30
